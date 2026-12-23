@@ -130,8 +130,15 @@ jobs:
       - name: Self-heal - a deleted Deployment comes back
         run: |
           kubectl -n cloud-ops-staging delete deployment cloud-ops-app --wait=true
+          # Argo CD notices within seconds; wait for the Deployment to exist again, then for its pods
+          for i in $(seq 1 36); do
+            if kubectl -n cloud-ops-staging get deployment cloud-ops-app > /dev/null 2>&1; then
+              echo "Argo CD recreated the Deployment"; break
+            fi
+            sleep 5
+          done
+          kubectl -n cloud-ops-staging rollout status deployment/cloud-ops-app --timeout=180s
           ./scripts/wait-app.sh cloud-ops-app-staging 300
-          kubectl -n cloud-ops-staging rollout status deployment/cloud-ops-app --timeout=120s
 
       - name: Promote to production
         run: |

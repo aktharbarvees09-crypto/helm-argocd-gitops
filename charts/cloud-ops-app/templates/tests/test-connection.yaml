@@ -3,8 +3,12 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: {{ include "app.fullname" . }}-test
+  # Not the app's selector labels: otherwise the Service would route traffic to this pod
+  # and the app's NetworkPolicy would block its outbound connection.
   labels:
-    {{- include "app.labels" . | nindent 4 }}
+    app.kubernetes.io/component: helm-test
+    app.kubernetes.io/part-of: cloud-ops
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
   annotations:
     helm.sh/hook: test
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
