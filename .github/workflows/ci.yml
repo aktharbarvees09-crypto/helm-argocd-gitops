@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
+  CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+
+jobs:
+  lint:
+    name: Lint, render and validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v5
+
+      - name: yamllint
+        run: pipx run yamllint --strict .
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+      - name: helm lint (every environment)
+        run: |
+          for env in staging production; do
+            helm lint charts/cloud-ops-app --strict -f "environments/$env/values.yaml"
+          done
+
+      - name: Render every environment and validate with kubeconform
+        run: |
+          mkdir -p rendered
+          for env in staging production; do
+            helm template cloud-ops-app charts/cloud-ops-app -f "environments/$env/values.yaml" \
+              --namespace "cloud-ops-$env" > "rendered/$env.yaml"
+          done
+          docker run --rm -v "$PWD:/work" "$KUBECONFORM_IMAGE" -strict -summary /work/rendered
+          docker run --rm -v "$PWD:/work" "$KUBECONFORM_IMAGE" -strict -summary \
+            -schema-location default -schema-location "$CRD_SCHEMAS" /work/argocd
+
+      - name: The chart refuses unsafe values
+        run: |
+          set +e
+          helm template x charts/cloud-ops-app --set image.tag=latest > /dev/null 2>&1
+          [ $? -ne 0 ] || { echo "image.tag=latest should be rejected by values.schema.json"; exit 1; }
+          helm template x charts/cloud-ops-app --set replicaCount=1 > /dev/null 2>&1
+          [ $? -ne 0 ] || { echo "a PDB that blocks every drain should be rejected"; exit 1; }
+          echo "Both unsafe configurations were rejected"
+
+  helm:
+    name: Helm install and helm test on kind
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v5
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: gitops
+          config: kind-cluster.yaml
+
+      - name: Install each environment into a namespace that enforces the restricted Pod Security Standard
+        run: |
+          for env in staging production; do
+            ns="helm-$env"
+            kubectl create namespace "$ns"
+            kubectl label namespace "$ns" pod-security.kubernetes.io/enforce=restricted
+            helm install cloud-ops-app charts/cloud-ops-app -n "$ns" \
+              -f "environments/$env/values.yaml" --wait --timeout 5m
+            helm test cloud-ops-app -n "$ns" --logs
+          done
+          kubectl get pods -A -l app.kubernetes.io/name=cloud-ops-app -o wide
+
+      - name: Show state on failure
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40
+
+  gitops:
+    name: Argo CD sync, self-heal and promotion on kind
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: gitops
+          config: kind-cluster.yaml
+
+      - name: Bootstrap metrics-server, Argo CD and the ApplicationSet (this commit)
+        env:
+          REVISION: ${{ github.sha }}
+        run: ./scripts/bootstrap.sh
+
+      - name: Staging syncs on its own
+        run: ./scripts/wait-app.sh cloud-ops-app-staging 420
+
+      - name: Production waits for a manual promotion
+        run: |
+          sleep 20
+          status=$(kubectl -n argocd get application cloud-ops-app-production -o jsonpath='{.status.sync.status}')
+          echo "production sync status: $status"
+          test "$status" = "OutOfSync"
+
+      - name: Self-heal - a manual change in the cluster is reverted
+        run: |
+          kubectl -n cloud-ops-staging scale deployment cloud-ops-app --replicas=4
+          for i in $(seq 1 36); do
+            replicas=$(kubectl -n cloud-ops-staging get deployment cloud-ops-app -o jsonpath='{.spec.replicas}')
+            if [ "$replicas" = "1" ]; then echo "Argo CD put replicas back to 1"; exit 0; fi
+            sleep 5
+          done
+          echo "replicas still $replicas"; exit 1
+
+      - name: Self-heal - a deleted Deployment comes back
+        run: |
+          kubectl -n cloud-ops-staging delete deployment cloud-ops-app --wait=true
+          ./scripts/wait-app.sh cloud-ops-app-staging 300
+          kubectl -n cloud-ops-staging rollout status deployment/cloud-ops-app --timeout=120s
+
+      - name: Promote to production
+        run: |
+          ./scripts/promote.sh
+          kubectl -n cloud-ops-production rollout status deployment/cloud-ops-app --timeout=180s
+          ready=$(kubectl -n cloud-ops-production get deployment cloud-ops-app -o jsonpath='{.status.readyReplicas}')
+          echo "production ready replicas: $ready"
+          test "$ready" -ge 3
+
+      - name: Each environment serves its own page
+        run: |
+          for env in staging production; do
+            kubectl -n "cloud-ops-$env" port-forward svc/cloud-ops-app 18080:80 > /dev/null 2>&1 &
+            pf=$!
+            sleep 3
+            curl -fs localhost:18080/ | tee /dev/stderr | grep -q "environment: <b>$env</b>"
+            kill "$pf"
+          done
+
+      - name: Show Argo CD state on failure
+        if: failure()
+        run: |
+          kubectl -n argocd get applications -o wide
+          fmt='{range .items[*]}{.metadata.name}{"\n"}{.status.conditions}{"\n"}{.status.operationState.message}{"\n\n"}{end}'
+          kubectl -n argocd get applications -o jsonpath="$fmt"
+          kubectl get pods -A -o wide
+          kubectl -n argocd logs deployment/argocd-repo-server --tail=50
+          kubectl get events -A --sort-by=.lastTimestamp | tail -40

@@ -1,0 +1,9 @@
+apiVersion: v2
+name: cloud-ops-app
+description: A small web service packaged the way production services are - probes, security context, PDB, HPA and NetworkPolicy.
+type: application
+version: 0.1.0
+appVersion: "1.28"
+maintainers:
+  - name: Akthar Barvees
+    url: https://github.com/aktharbarvees09-crypto

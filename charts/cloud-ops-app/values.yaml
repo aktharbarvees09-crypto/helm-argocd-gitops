@@ -1,0 +1,47 @@
+# Defaults. Each environment overrides what it needs in environments/<env>/values.yaml.
+
+# Shown on the page and set as a label, so you can see which environment answered.
+environment: dev
+message: "Hello from cloud-ops-app"
+
+replicaCount: 2
+
+image:
+  # Runs nginx as a non-root user on port 8080
+  repository: nginxinc/nginx-unprivileged
+  tag: "1.28-alpine"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 80
+
+containerPort: 8080
+
+# No CPU limit on purpose: a CPU limit throttles the app even when the node has spare CPU.
+resources:
+  requests:
+    cpu: 50m
+    memory: 32Mi
+  limits:
+    memory: 64Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+
+serviceAccount:
+  create: true
+  # The app never calls the Kubernetes API, so it gets no token.
+  automountToken: false
+
+podAnnotations: {}

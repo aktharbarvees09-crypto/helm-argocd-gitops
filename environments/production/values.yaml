@@ -1,0 +1,20 @@
+# Production: highly available, autoscaled, and synced only when someone promotes it.
+environment: production
+message: "Hello from production"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 48Mi
+  limits:
+    memory: 96Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2

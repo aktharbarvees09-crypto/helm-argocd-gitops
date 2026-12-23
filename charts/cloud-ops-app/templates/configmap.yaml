@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "app.fullname" . }}
+  labels:
+    {{- include "app.labels" . | nindent 4 }}
+data:
+  index.html: |
+    <!doctype html>
+    <title>cloud-ops-app</title>
+    <h1>{{ .Values.message }}</h1>
+    <p>environment: <b>{{ .Values.environment }}</b> | image: {{ .Values.image.repository }}:{{ .Values.image.tag }} | chart: {{ .Chart.Version }}</p>
+  healthz: |
+    ok

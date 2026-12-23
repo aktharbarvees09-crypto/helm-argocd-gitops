@@ -1,0 +1,57 @@
+# One Application per environment, generated from the list below.
+# Staging syncs automatically (with self-heal); production waits for a manual sync.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: cloud-ops-app
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - env: staging
+            autoSync: true
+          - env: production
+            autoSync: false
+  template:
+    metadata:
+      name: "cloud-ops-app-{{ .env }}"
+      labels:
+        env: "{{ .env }}"
+    spec:
+      project: cloud-ops
+      source:
+        repoURL: https://github.com/aktharbarvees09-crypto/helm-argocd-gitops.git
+        targetRevision: main
+        path: charts/cloud-ops-app
+        helm:
+          releaseName: cloud-ops-app
+          skipTests: true   # helm test pods are for CI, not for the live cluster
+          valueFiles:
+            - "../../environments/{{ .env }}/values.yaml"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "cloud-ops-{{ .env }}"
+      syncPolicy:
+        syncOptions:
+          - CreateNamespace=true
+        # Argo CD creates the namespace with the "restricted" Pod Security Standard enforced
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: restricted
+        retry:
+          limit: 3
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 1m
+  templatePatch: |
+    {{- if .autoSync }}
+    spec:
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+    {{- end }}

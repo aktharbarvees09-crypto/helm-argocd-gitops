@@ -1,0 +1,8 @@
+# Staging: one replica, deployed automatically on every merge to main.
+environment: staging
+message: "Hello from staging"
+replicaCount: 1
+
+# A PDB on a single replica would block every node drain, so it is off here.
+podDisruptionBudget:
+  enabled: false

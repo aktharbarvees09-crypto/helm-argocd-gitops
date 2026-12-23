@@ -1,0 +1,34 @@
+# AppProject: the guard rails. Apps in this project may only come from this repo,
+# only deploy to the two cloud-ops namespaces, and only create the resource kinds listed.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cloud-ops
+  namespace: argocd
+spec:
+  description: cloud-ops-app staging and production
+  sourceRepos:
+    - https://github.com/aktharbarvees09-crypto/helm-argocd-gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: cloud-ops-staging
+    - server: https://kubernetes.default.svc
+      namespace: cloud-ops-production
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
