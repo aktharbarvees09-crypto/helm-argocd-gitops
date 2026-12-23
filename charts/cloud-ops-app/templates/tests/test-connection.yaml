@@ -21,7 +21,10 @@ spec:
       image: busybox:1.37
       command: ["sh", "-c"]
       args:
-        - wget -qO- http://{{ include "app.fullname" . }}:{{ .Values.service.port }}/ | grep -q "environment: <b>{{ .Values.environment }}</b>"
+        # A block scalar, so the ": " inside the grep pattern is not read as a YAML key
+        - >-
+          wget -qO- http://{{ include "app.fullname" . }}:{{ .Values.service.port }}/
+          | grep -q "environment: <b>{{ .Values.environment }}</b>"
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
