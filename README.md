@@ -85,7 +85,7 @@ helm test cloud-ops-app -n demo
 | Unsafe value | `helm template x charts/cloud-ops-app --set image.tag=latest` | Rejected by the values schema |
 | Gated production | Change `environments/production/values.yaml` and push | Production shows OutOfSync until `./scripts/promote.sh` |
 
-On kind's default network plugin, NetworkPolicy may not be enforced; on AKS with Cilium (see [azure-terraform-lab](https://github.com/aktharbarvees09-crypto/azure-terraform-lab)) or any Calico/Cilium cluster it is.
+kind's built-in network plugin enforces NetworkPolicy, and that is how CI caught a test pod that reused the app's labels: the policy cut it off from the Service. AKS with Cilium (see [azure-terraform-lab](https://github.com/aktharbarvees09-crypto/azure-terraform-lab)) and Calico clusters enforce it too.
 
 ## Licence
 
